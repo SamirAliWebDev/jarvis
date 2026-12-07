@@ -2,9 +2,17 @@
 // A provider that takes a plan key and a pay-per-token key (Kimi, Xiaomi) gets a card for each: they're
 // stored apart, and each works only on its own endpoint.
 
-import { AuthStorage, apiKeyStorageKeys, getModelsForProvider, providerStorageKeys } from '@kenkaiiii/gg-core';
+import { AUTH_PROVIDERS, AuthStorage, apiKeyStorageKeys, getModelsForProvider, providerStorageKeys } from '@kenkaiiii/gg-core';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { KILO_BASE_URL, KILO_KEY_URL } from './kilo.mjs';
+
+export const KILO_PROVIDER_META = {
+  value: 'kilo', label: 'Kilo Gateway', description: 'OpenAI-compatible access to Kilo Gateway models.',
+  methods: ['apikey'], apiKeyLabel: 'Kilo Gateway', apiKeyBaseUrl: KILO_BASE_URL,
+  methodDetails: { apikey: { method: 'apikey', label: 'Kilo Gateway API key', billing: 'Your Kilo account', when: 'Use vision models through Kilo Gateway.' } },
+};
+export const APP_AUTH_PROVIDERS = [...AUTH_PROVIDERS.filter((p) => p.value !== KILO_PROVIDER_META.value), KILO_PROVIDER_META];
 
 // Its folder (~/.gg) is made first: since data moved to ~/Jarvis nothing else makes it, and saving a key on a fresh
 // install failed on the lock file beside auth.json (E30, #121, #123).
@@ -33,6 +41,7 @@ export const KEY_LINKS = {
   openrouter: 'https://openrouter.ai/settings/keys', huggingface: 'https://huggingface.co/settings/tokens',
   // One OpenCode Console makes the keys for both: Go is the subscription, OpenCode the pay-per-token credits.
   'opencode-go': 'https://opencode.ai/console', opencode: 'https://opencode.ai/console',
+  kilo: KILO_KEY_URL,
 };
 const SIGN_IN_NAMES = { anthropic: ['Claude', 'Anthropic'], openai: ['ChatGPT', 'OpenAI'] };
 // Short enough for a one-line card; gg-core's labels ("Token Plan") don't say whose.

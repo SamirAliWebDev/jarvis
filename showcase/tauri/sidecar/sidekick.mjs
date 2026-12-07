@@ -13,7 +13,7 @@ import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from 
 import { agentEvents, stallWatch } from './agentstream.mjs';
 import { CATALOG_PROVIDERS, createCatalogs } from './catalogs.mjs';
 import {
-  AUTH_PROVIDERS, AuthStorage, OPENAI_CHATGPT_KEY, apiKeyStorageKeys, claudeCodeEnv, dualAuthProvider, ensureClaudeCodeBinary, getAuthStorageKeys, getContextWindow, getDefaultModel, getModel,
+  AuthStorage, OPENAI_CHATGPT_KEY, apiKeyStorageKeys, claudeCodeEnv, dualAuthProvider, ensureClaudeCodeBinary, getAuthStorageKeys, getContextWindow, getDefaultModel, getModel,
   getModelsForProvider, getSupportedThinkingLevels, loginChatGPT, ollamaServedContext, parseLocalModelId, pointScale, registerRuntimeModels, resolveClaudeCodeBinary, revokeChatGPTSignIn, signInWithClaudeCode,
   signOutOfClaudeCode, storageKeyProvider,
 } from '@kenkaiiii/gg-core';
@@ -46,6 +46,7 @@ import { faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
 import { SpeechText, CueFilter, VOICE_CUES, LISTEN_SECS, listenWait, listensAfter } from './speech.mjs';
 import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
+import { loadPiper } from './piper.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
@@ -59,7 +60,7 @@ import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, highlightChord, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
-import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
+import { openAuth, accountKeys, APP_AUTH_PROVIDERS, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
 import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
 import { detailsText, explain } from './errors.mjs';
@@ -114,10 +115,10 @@ const OAUTH = {
   // The current sign-in's ID token skips OpenAI's account picker.
   openai: async (cb, signal) => { const previous = await auth.getCredentials(OPENAI_CHATGPT_KEY).catch(() => null); return loginChatGPT(cb, { ...(previous ? { previous } : {}), signal }); },
 };
-const PROVIDER_LABELS = { ...Object.fromEntries(AUTH_PROVIDERS.map((p) => [p.value, p.label])), local: 'Local models' };
+const PROVIDER_LABELS = { ...Object.fromEntries(APP_AUTH_PROVIDERS.map((p) => [p.value, p.label])), local: 'Local models' };
 // What a sign-in is called (the product), where the provider's label is the company.
 const SIGNIN_NAMES = { anthropic: 'Claude', openai: 'ChatGPT' };
-const MENU_PROVIDERS = ['anthropic', 'openai', ...AUTH_PROVIDERS.map((p) => p.value), 'local'].filter((v, i, a) => a.indexOf(v) === i);
+const MENU_PROVIDERS = ['anthropic', 'openai', ...APP_AUTH_PROVIDERS.map((p) => p.value), 'local'].filter((v, i, a) => a.indexOf(v) === i);
 const FAST = { anthropic: 'claude-haiku-5-5', openai: 'gpt-6-luna', gemini: 'gemini-3.8-flash' };
 
 // ---------- config ----------
@@ -145,7 +146,7 @@ const DEFAULTS = {
   liveModel: DEFAULT_LIVE_MODEL, // the Gemini Live model
   replies: 'text', // 'voice': spoken (with Fish Audio or Gemini) as well as shown
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
-  tts: 'fish', // which one speaks: 'fish' (Fish Audio), 'gemini' or 'voicestudio' (the VoiceStudio app on this computer)
+  tts: 'fish', // which one speaks: 'fish' (Fish Audio), 'gemini', 'voicestudio' or 'piper' (Jarvis Local)
   studioSpeak: 'short', // how much VoiceStudio says out loud: 'short', 'medium' or 'full' (it renders slower than real time)
   studioVoices: {}, // look → its VoiceStudio voice (a saved profile id; none: the selected engine's default voice)
   fishModel: FISH_CHOICES[0].id, // Drama 3 (most expressive) or S2.1 Pro (natural pace, cheaper)
@@ -243,6 +244,7 @@ const TTS = {
   gemini: { id: 'gemini', name: 'Gemini', secret: 'gemini-tts', site: 'aistudio.google.com' },
   // On this computer: no key, never falls back to a paid service when it isn't running.
   voicestudio: { id: 'voicestudio', name: 'VoiceStudio', local: true },
+  piper: { id: 'piper', name: 'Jarvis Local', local: true },
 };
 const tts = () => TTS[config.tts] ?? TTS.fish;
 // Which have a key to speak with: 'own' (saved for the voice), 'shared' (Gemini only: the AI's Gemini key, from the
@@ -272,7 +274,7 @@ const speech = createSpeaker({
   // Once in a while, not on every reply: the text is there either way.
   onProblem: (what) => {
     // VoiceStudio: said once a minute at most (it's local, so the reason is something they can fix now).
-    if (what?.provider === 'voicestudio') {
+    if (what?.provider === 'voicestudio' || what?.provider === 'piper') {
       if (Date.now() - voiceProblemAt < 60_000) return;
       voiceProblemAt = Date.now();
       if (panelOpen) panel();
@@ -458,7 +460,7 @@ async function refreshAuthNow() {
     const check = p === 'anthropic' ? auth.hasClaudeCodeLogin() : auth.hasCredentials(dualAuthProvider(p)?.oauthKey ?? p);
     jobs.push(check.catch(() => false).then(set(oauthOn, p)));
   }
-  for (const meta of AUTH_PROVIDERS.filter((x) => x.methods?.includes('apikey'))) {
+  for (const meta of APP_AUTH_PROVIDERS.filter((x) => x.methods?.includes('apikey'))) {
     const kinds = keyKinds(meta);
     for (const [id] of kinds) jobs.push((kinds.length > 1 ? auth.hasCredentials(id) : auth.hasApiKey(id)).catch(() => false).then(set(keyOn, id)));
     for (const k of apiKeyStorageKeys(meta.value)) jobs.push(auth.hasCredentials(k).catch(() => false).then((ok) => { if (ok) storedKeys.add(k); else storedKeys.delete(k); }));
@@ -544,7 +546,7 @@ function ensureModel() {
   const p = ['anthropic', 'openai', 'gemini', ...MENU_PROVIDERS].find((x) => runnable(x).length);
   if (!p) return false;
   config.provider = p;
-  config.model = fallbackModel([config.lastModels?.[p], FAST[p], getDefaultModel(p).id], (id) => canRun(p, id), runnable(p));
+  config.model = fallbackModel([config.lastModels?.[p], FAST[p], getDefaultModel(p)?.id], (id) => canRun(p, id), runnable(p));
   saveConfig();
   return true;
 }
@@ -1760,7 +1762,7 @@ async function oauthLogin(provider, id = `l${++loginSeq}`) {
 // `id`: a provider, or one kind of its key ('kimi-code' vs 'moonshot', as keyKinds lists them).
 async function apiKeyLogin(id, given) {
   const provider = storageKeyProvider(id);
-  const meta = AUTH_PROVIDERS.find((p) => p.value === provider);
+  const meta = APP_AUTH_PROVIDERS.find((p) => p.value === provider);
   if (!meta?.methods?.includes('apikey')) return;
   const variant = meta.apiKeyVariants?.find((v) => v.key === id) ?? (id === provider ? meta.apiKeyVariants?.[0] : null);
   if (variant === null) return;
@@ -1833,7 +1835,7 @@ function setLook(l) {
 async function setReplies(mode) {
   await voiceKeysLoaded;
   if (mode === 'voice' && !speech.on) return voiceKeyLogin({ thenVoice: true });
-  if (mode === 'voice' && tts().local && !(await studioReady())) return;
+  if (mode === 'voice' && tts().local && !(await localReady())) return;
   if (config.replies === mode) return;
   config.replies = mode; saveConfig();
   agentStale = true; // the spoken and written styles are different prompts
@@ -1860,8 +1862,8 @@ async function setTts(id) {
   await useTts(id);
   menu(); if (onboarding) obState();
   if (TTS[id].local) {
-    if (!(await studioReady())) return;
-    if (!VOICE_ON()) return say('VoiceStudio is ready. Turn on Voice and text to hear it.', 'happy');
+    if (!(await localReady())) return;
+    if (!VOICE_ON()) return say(`${TTS[id].name} is ready. Turn on Voice and text to hear it.`, 'happy');
   }
   if (VOICE_ON()) speakLine('This is how I sound.');
 }
@@ -1873,6 +1875,19 @@ async function studioReady() {
   if (s.ok) return true;
   say(s.message, 'concerned'); panelNote(s.message, true);
   return false;
+}
+async function localReady() {
+  if (tts().id !== 'piper') return studioReady();
+  try {
+    await loadPiper();
+    await speech.checkLocal();
+    menu(); if (onboarding) obState();
+    return true;
+  } catch (e) {
+    const msg = `I couldn't install my local voice: ${String(e.message ?? e).slice(0, 180)}`;
+    say(msg, 'concerned'); panelNote(msg, true);
+    return false;
+  }
 }
 // 'default': the engine's own voice. Otherwise a saved VoiceStudio voice id; once the list is known, only those.
 function setStudioVoice(id) {
@@ -2306,7 +2321,7 @@ function panelState() {
       pairs: writeChords(process.platform).filter((c) => !samePair(c, keys().talk)).map((c) => [sortMods(c).join('+'), pairWords(c)]) } : null,
     model: current ? { provider: config.provider, id: config.model, name: current.name, providerLabel: PROVIDER_LABELS[config.provider] ?? config.provider } : null,
     providers: MENU_PROVIDERS.map((p) => {
-      const meta = AUTH_PROVIDERS.find((x) => x.value === p);
+      const meta = APP_AUTH_PROVIDERS.find((x) => x.value === p);
       const on = !!signedIn.get(p);
       return {
         id: p, label: PROVIDER_LABELS[p] ?? p, on,
@@ -2608,7 +2623,7 @@ async function onMenu(id, via) {
   else if (id.startsWith('tts:')) setTts(id.slice(4));
   else if (id.startsWith('geminivoice:')) setGeminiVoice(id.slice(12));
   else if (id.startsWith('studiovoice:')) setStudioVoice(id.slice(12));
-  else if (id === 'voicestudio_check') { await speech.checkLocal(); menu(); if (onboarding) obState(); }
+  else if (id === 'voicestudio_check' || id === 'piper_check') { if (id === 'piper_check') await localReady(); else await speech.checkLocal(); menu(); if (onboarding) obState(); }
   else if (id.startsWith('geminimodel:') && GEMINI_CHOICES.some((c) => c.id === id.slice(12))) {
     config.geminiModel = id.slice(12); saveConfig(); if (tts().id === 'gemini') speech.setModel(config.geminiModel); menu();
   }
@@ -2859,7 +2874,7 @@ function obState() {
     step: config.onboardStep ?? 0,
     voiceMode: voiceModeOf(config), // the step-2 pick: Classic (any brain) or Live (a Gemini Live call, needs a Gemini key)
     oauth: signInCards(Object.keys(OAUTH), (id) => oauthOn.get(id), PROVIDER_LABELS),
-    apikey: keyCards(AUTH_PROVIDERS, (id) => keyOn.get(id)),
+    apikey: keyCards(APP_AUTH_PROVIDERS, (id) => keyOn.get(id)),
     connected: current && signedIn.get(config.provider) ? { provider: PROVIDER_LABELS[config.provider] ?? config.provider, model: current.name } : null,
     keys: keys(),
     actions: config.allowActions,

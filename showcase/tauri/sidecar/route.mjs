@@ -86,7 +86,7 @@ export const hybridOn = (heavy) => KINDS.some((k) => !!parseSpec(heavy?.[k]));
 // model they can actually use is ever picked. Each model is known by the words in its name ("haiku", "luna"), each
 // platform by its own ("claude", "chatgpt", "gemini"); a platform alone means its default model.
 const PROVIDER_WORDS = {
-  anthropic: ['claude', 'anthropic'], openai: ['openai', 'chatgpt', 'gpt'], gemini: ['gemini', 'google'], 'gemini-api': ['gemini'],
+  anthropic: ['claude', 'anthropic'], openai: ['openai', 'chatgpt', 'gpt'], gemini: ['gemini', 'google'], 'gemini-api': ['gemini'], kilo: ['kilo', 'gateway'],
   xai: ['grok', 'xai'], moonshot: ['kimi', 'moonshot'], 'kimi-code': ['kimi'], glm: ['glm', 'zhipu'], minimax: ['minimax'],
   xiaomi: ['mimo', 'xiaomi'], 'xiaomi-credits': ['mimo'], deepseek: ['deepseek'], sakana: ['fugu', 'sakana'], openrouter: ['openrouter'],
 };

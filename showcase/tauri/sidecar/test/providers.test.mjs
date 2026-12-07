@@ -1,7 +1,7 @@
 // What the setup guide offers to connect. Run: npm test
 import assert from 'node:assert/strict';
 import { AUTH_PROVIDERS, apiKeyStorageKeys, getAuthStorageKeys, getModelsForProvider, storageKeyProvider } from '@kenkaiiii/gg-core';
-import { KEY_LINKS, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from '../providers.mjs';
+import { APP_AUTH_PROVIDERS, KEY_LINKS, KILO_PROVIDER_META, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from '../providers.mjs';
 import { SAFE, checkLink } from '../safety.mjs';
 
 const cards = signInCards(['anthropic', 'openai'], (id) => id === 'openai');
@@ -9,8 +9,8 @@ assert.deepEqual(cards.map((c) => c.name), ['Claude', 'ChatGPT'], 'Kimi, Grok an
 assert.deepEqual(cards.filter((c) => c.connected).map((c) => c.id), ['openai']);
 
 // Regression: only the providers in a <select> were offered, and it showed one name until opened.
-const keys = keyCards(AUTH_PROVIDERS, (id) => id === 'deepseek');
-assert.deepEqual(keys.map((k) => k.id), ['anthropic', 'openai', 'gemini', 'xai', 'kimi-code', 'moonshot', 'glm', 'minimax', 'xiaomi', 'xiaomi-credits', 'deepseek', 'sakana', 'opencode-go', 'opencode', 'openrouter', 'huggingface'],
+const keys = keyCards(APP_AUTH_PROVIDERS, (id) => id === 'deepseek');
+assert.deepEqual(keys.map((k) => k.id), ['anthropic', 'openai', 'gemini', 'xai', 'kimi-code', 'moonshot', 'glm', 'minimax', 'xiaomi', 'xiaomi-credits', 'deepseek', 'sakana', 'opencode-go', 'opencode', 'openrouter', 'huggingface', 'kilo'],
   'every kind of API key, Anthropic and OpenAI included; Kimi and Xiaomi have a plan key and a pay-per-token key');
 assert.equal(keys.find((k) => k.id === 'kimi-code').name, 'Kimi Code', 'short names, so each card is one line');
 assert.deepEqual(['opencode-go', 'opencode'].map((id) => keys.find((k) => k.id === id).name), ['OpenCode Go', 'OpenCode'], 'the two OpenCode keys have different names');
@@ -22,6 +22,11 @@ for (const k of keys) {
   assert.ok(k.name.length <= 13, `${k.id}'s name fits a one-line card`);
 }
 assert.deepEqual(Object.keys(KEY_LINKS).sort(), keys.map((k) => k.id).sort(), 'no links for providers that are gone');
+assert.equal(KILO_PROVIDER_META.apiKeyBaseUrl, 'https://ai-gateway.kilo.ai/api/v1');
+assert.equal(keys.find((k) => k.id === 'kilo').name, 'Kilo Gateway');
+assert.equal(storageKeyProvider('kilo'), 'kilo');
+assert.deepEqual(apiKeyStorageKeys('kilo'), ['kilo']);
+assert.deepEqual(accountKeys('kilo'), ['kilo']);
 
 // Regression: a Moonshot key was saved as a Kimi Code plan key (the first kind) and never worked.
 for (const p of AUTH_PROVIDERS.filter((x) => x.methods.includes('apikey'))) {

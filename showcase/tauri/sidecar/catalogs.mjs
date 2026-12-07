@@ -2,16 +2,28 @@
 // those; this reads the live lists and caches them so they survive restarts and offline starts.
 import path from 'node:path';
 import {
-  OPENCODE_CATALOG_URLS, OPENROUTER_DEFAULT_BASE_URL, getProviderCatalog, parseOpenCodeCatalog, parseOpenRouterCatalog, setProviderCatalog,
+  OPENCODE_CATALOG_URLS, OPENROUTER_DEFAULT_BASE_URL, clearRuntimeModels, getModelsForProvider, getProviderCatalog, parseOpenCodeCatalog, parseOpenRouterCatalog, registerRuntimeModels, setProviderCatalog,
 } from '@kenkaiiii/gg-core';
 import { readJson, writeJson } from './store.mjs';
+import { KILO_MODELS_URL, kiloModelId, kiloWireModelId } from './kilo.mjs';
 
-export const CATALOG_PROVIDERS = ['openrouter', 'opencode', 'opencode-go'];
+export const CATALOG_PROVIDERS = ['openrouter', 'opencode', 'opencode-go', 'kilo'];
 export const REFRESH_MS = 6 * 3600_000;
 export const RETRY_MS = 10 * 60_000;
 
 const OPENROUTER_FIELDS = ['id', 'name', 'context_length', 'supported_parameters', 'architecture', 'reasoning', 'top_provider', 'pricing'];
-const parse = (p, body) => (p === 'openrouter' ? parseOpenRouterCatalog(body) : parseOpenCodeCatalog(p, body)).models;
+const zeroPrice = (value) => {
+  if (value == null || value === '') return false;
+  const n = Number(value);
+  return Number.isFinite(n) && n === 0;
+};
+export const kiloIsFree = (row) => {
+  const id = String(row?.id ?? '').toLowerCase();
+  if (id.endsWith(':free') || id.includes('/free') || id.includes('-free')) return true;
+  const p = row?.pricing;
+  return !!p && zeroPrice(p.prompt) && zeroPrice(p.completion);
+};
+const parse = (p, body) => (p === 'kilo' ? parseKiloCatalog(body) : (p === 'openrouter' ? parseOpenRouterCatalog(body) : parseOpenCodeCatalog(p, body)).models);
 
 /** → { load, refresh(provider), refreshStale(connected) }; the last two resolve true when the menu's list changed. */
 export function createCatalogs({ auth, dir, fetch: doFetch = (...a) => fetch(...a), now = Date.now, timeoutMs = 15_000 }) {
@@ -20,6 +32,7 @@ export function createCatalogs({ auth, dir, fetch: doFetch = (...a) => fetch(...
 
   // Where the list comes from: OpenRouter's is the key's own endpoint (a custom base URL lists its own models).
   async function source(p) {
+    if (p === 'kilo') return { url: KILO_MODELS_URL, headers: {} };
     if (p !== 'openrouter') return { url: OPENCODE_CATALOG_URLS[p], headers: {} };
     const creds = await auth.getCredentials('openrouter').catch(() => null);
     const base = (creds?.baseUrl ?? OPENROUTER_DEFAULT_BASE_URL).replace(/\/+$/, '');
@@ -30,6 +43,12 @@ export function createCatalogs({ auth, dir, fetch: doFetch = (...a) => fetch(...
     const models = parse(p, body);
     // An empty answer never wipes a working list.
     if (!models.length) return false;
+    if (p === 'kilo') {
+      const before = JSON.stringify(getModelsForProvider(p));
+      clearRuntimeModels((m) => m.provider === p);
+      registerRuntimeModels(models);
+      return JSON.stringify(getModelsForProvider(p)) !== before;
+    }
     const before = JSON.stringify(getProviderCatalog(p) ?? null);
     return JSON.stringify(setProviderCatalog(p, models)) !== before;
   }
@@ -52,8 +71,8 @@ export function createCatalogs({ auth, dir, fetch: doFetch = (...a) => fetch(...
       let body = await res.json();
       if (!parse(p, body).length) return false;
       // OpenRouter's answer is ~1 MB: keep only the rows that can call tools, and only the fields gg-core reads.
-      if (p === 'openrouter') {
-        const keep = new Set(parse(p, body).map((m) => m.id));
+      if (p === 'openrouter' || p === 'kilo') {
+        const keep = new Set(parse(p, body).map((m) => p === 'kilo' ? kiloWireModelId(m.id) : m.id));
         body = { data: body.data.filter((r) => keep.has(r?.id?.trim?.())).map((r) => Object.fromEntries(OPENROUTER_FIELDS.filter((k) => k in r).map((k) => [k, r[k]]))) };
       }
       await writeJson(file(p), { url, syncedAt: now(), body });
@@ -76,3 +95,33 @@ export function createCatalogs({ auth, dir, fetch: doFetch = (...a) => fetch(...
 
   return { load, refresh, refreshStale };
 }
+
+export const parseKiloCatalog = (body) => (body?.data ?? [])
+  .filter((row) => {
+    const modalities = row?.architecture?.input_modalities;
+    const parameters = row?.supported_parameters;
+    return Array.isArray(modalities) && modalities.includes('image')
+      && Array.isArray(parameters) && parameters.includes('tools');
+  })
+  .map((row) => {
+    const id = String(row?.id ?? '').trim();
+    if (!id) return null;
+    const free = kiloIsFree(row);
+    const baseName = String(row?.name || id);
+    return {
+      id: kiloModelId(id),
+      provider: 'kilo',
+      name: free && !baseName.toLowerCase().includes('free') ? `${baseName} (Free)` : baseName,
+      contextLength: row?.context_length,
+      supportsImages: true,
+      supportsThinking: Array.isArray(row?.supported_parameters) && row.supported_parameters.includes('reasoning'),
+      pricing: row?.pricing,
+      isFree: free,
+    };
+  })
+  .filter(Boolean)
+  .sort((a, b) => {
+    const af = a.isFree ? 0 : 1;
+    const bf = b.isFree ? 0 : 1;
+    return af - bf;
+  });

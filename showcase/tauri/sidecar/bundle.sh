@@ -15,19 +15,19 @@ rm -rf dist && mkdir -p dist/node_modules
 # external and are copied below. linkedom is also bundled, because web_search imports it directly.
 WEB_EXT=(--external:@mozilla/readability --external:turndown --external:turndown-plugin-gfm --external:unpdf)
 "$ES" sidekick.mjs --bundle --platform=node --format=esm --target=node22 --outfile=dist/sidekick.mjs \
-  --external:@huggingface/transformers --external:ogg-opus-decoder "${WEB_EXT[@]}" \
+  --external:@huggingface/transformers --external:ogg-opus-decoder --external:onnxruntime-node "${WEB_EXT[@]}" \
   --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
   --log-level=warning
 # Each background agent runs in its own process (agents.mjs forks it from the same folder).
 "$ES" agentrun.mjs --bundle --platform=node --format=esm --target=node22 --outfile=dist/agentrun.mjs \
-  --external:@huggingface/transformers --external:ogg-opus-decoder "${WEB_EXT[@]}" \
+  --external:@huggingface/transformers --external:ogg-opus-decoder --external:onnxruntime-node "${WEB_EXT[@]}" \
   --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
   --log-level=warning
 # The sign-in pages GG Coder's libraries show in the browser say Jarvis (rebrand.mjs); fails if their words moved.
 node rebrand.mjs dist/sidekick.mjs dist/agentrun.mjs
 # The readers and their dependencies, laid out as npm installed them (a nested copy travels with its parent).
 # One that's missing only costs web_fetch its Markdown: it falls back to plain text.
-node - linkedom @mozilla/readability turndown turndown-plugin-gfm unpdf <<'EOF'
+node - linkedom @mozilla/readability turndown turndown-plugin-gfm unpdf pipertts onnxruntime-node <<'EOF'
 const fs = require('node:fs'), path = require('node:path');
 const done = new Set();
 function copy(name, from) {
@@ -48,4 +48,5 @@ for (const name of process.argv.slice(2)) copy(name, process.cwd());
 EOF
 # The recorded beats (beats/make.mjs): the audio and its index, not the script.
 mkdir -p dist/beats && cp beats/index.json beats/*.pcm dist/beats/
+if [ -d espeak ]; then cp -R espeak dist/espeak; fi
 echo '{"type":"module"}' > dist/package.json

@@ -25,6 +25,7 @@
     "@kenkaiiii/gg-ai": "5.108.0",
     "@kenkaiiii/gg-core": "5.108.0",
     "@kenkaiiii/ggcoder": "5.108.0",
+    "pipertts": "1.3.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
