@@ -48,5 +48,7 @@ for (const name of process.argv.slice(2)) copy(name, process.cwd());
 EOF
 # The recorded beats (beats/make.mjs): the audio and its index, not the script.
 mkdir -p dist/beats && cp beats/index.json beats/*.pcm dist/beats/
+# The Pocket TTS worker (Real Jarvis Voice): spawned by the bundled sidekick, so it travels beside it.
+cp pocket_worker.py dist/pocket_worker.py
 if [ -d espeak ]; then cp -R espeak dist/espeak; fi
 echo '{"type":"module"}' > dist/package.json

@@ -549,6 +549,7 @@
     gemini: { name: 'Gemini', link: 'https://aistudio.google.com/apikey', get: 'Get a free key', note: 'Spoken replies are billed to your own Google AI Studio account.', send: 'ob_geminikey' },
     voicestudio: { name: 'VoiceStudio', local: true },
     piper: { name: 'Jarvis Local', local: true },
+    pocket: { name: 'Real Jarvis Voice', local: true },
   };
   // A row on this step coming or going: grows into its room and fades in, or the reverse, rather than popping.
   function showRow(n, on) {
@@ -585,7 +586,7 @@
       const mode = replies.mode(), on = replies.on(), t = TTS[replies.tts()];
       const CARDS = [
         ['text', 'Text only', 'Answers in my bubbles'],
-        ['voice', 'Voice + text', on ? 'Voice is on' : mode === 'voice' ? (t.local ? (t === TTS.piper ? 'Needs the local voice downloaded' : 'Needs VoiceStudio open') : `Needs a ${t.name} key`) : 'Said out loud too'],
+        ['voice', 'Voice + text', on ? 'Voice is on' : mode === 'voice' ? (t.local ? (t === TTS.piper ? 'Needs the local voice downloaded' : t === TTS.pocket ? 'Needs a voice sample' : 'Needs VoiceStudio open') : `Needs a ${t.name} key`) : 'Said out loud too'],
       ];
       $('replies').replaceChildren(...CARDS.map(([id, name, sub]) => {
         const checked = mode === id;
@@ -605,7 +606,7 @@
       $('studio-status').textContent = !vs || vs.checking ? `Checking ${t.name}…` : vs.ok ? `${t.name} is ready${vs.engine ? ` · ${vs.engine}` : ''}` : vs.message || `${t.name} isn't available.`;
       $('studio-status').className = vs && !vs.checking && !vs.ok ? 'bad' : '';
       // The voices, once it can speak: Gemini's ("Kore · Firm"), or the ones saved in VoiceStudio.
-      showRow($('gvoice-row'), mode === 'voice' && t !== TTS.fish && saved);
+      showRow($('gvoice-row'), mode === 'voice' && t !== TTS.fish && t !== TTS.pocket && saved);
       const voices = t.local ? [{ id: 'default', label: 'Engine default' }, ...(vs?.voices ?? []).map((v) => ({ id: v.id, label: v.name }))]
         : (state?.geminiVoices ?? []).map((v) => ({ id: v.id, label: `${v.id} · ${v.style}` }));
       const list = JSON.stringify(voices);

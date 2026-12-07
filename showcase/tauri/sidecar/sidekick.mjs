@@ -146,7 +146,7 @@ const DEFAULTS = {
   liveModel: DEFAULT_LIVE_MODEL, // the Gemini Live model
   replies: 'text', // 'voice': spoken (with Fish Audio or Gemini) as well as shown
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
-  tts: 'fish', // which one speaks: 'fish' (Fish Audio), 'gemini', 'voicestudio' or 'piper' (Jarvis Local)
+  tts: 'fish', // which one speaks: 'fish' (Fish Audio), 'gemini', 'voicestudio', 'piper' (Jarvis Local) or 'pocket' (Real Jarvis Voice)
   studioSpeak: 'short', // how much VoiceStudio says out loud: 'short', 'medium' or 'full' (it renders slower than real time)
   studioVoices: {}, // look → its VoiceStudio voice (a saved profile id; none: the selected engine's default voice)
   fishModel: FISH_CHOICES[0].id, // Drama 3 (most expressive) or S2.1 Pro (natural pace, cheaper)
@@ -245,6 +245,7 @@ const TTS = {
   // On this computer: no key, never falls back to a paid service when it isn't running.
   voicestudio: { id: 'voicestudio', name: 'VoiceStudio', local: true },
   piper: { id: 'piper', name: 'Jarvis Local', local: true },
+  pocket: { id: 'pocket', name: 'Real Jarvis Voice', local: true },
 };
 const tts = () => TTS[config.tts] ?? TTS.fish;
 // Which have a key to speak with: 'own' (saved for the voice), 'shared' (Gemini only: the AI's Gemini key, from the
@@ -2623,7 +2624,7 @@ async function onMenu(id, via) {
   else if (id.startsWith('tts:')) setTts(id.slice(4));
   else if (id.startsWith('geminivoice:')) setGeminiVoice(id.slice(12));
   else if (id.startsWith('studiovoice:')) setStudioVoice(id.slice(12));
-  else if (id === 'voicestudio_check' || id === 'piper_check') { if (id === 'piper_check') await localReady(); else await speech.checkLocal(); menu(); if (onboarding) obState(); }
+  else if (id === 'voicestudio_check' || id === 'piper_check' || id === 'pocket_check') { if (id === 'voicestudio_check') await speech.checkLocal(); else await localReady(); menu(); if (onboarding) obState(); }
   else if (id.startsWith('geminimodel:') && GEMINI_CHOICES.some((c) => c.id === id.slice(12))) {
     config.geminiModel = id.slice(12); saveConfig(); if (tts().id === 'gemini') speech.setModel(config.geminiModel); menu();
   }

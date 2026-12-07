@@ -537,6 +537,31 @@ console.log('bundled beats: passed');
   console.log('speaker localOpts tests: passed');
 }
 
+{ // Real Jarvis Voice (Pocket TTS, local): no key, its own status, 24 kHz, no beats, and it speaks what it's given.
+  const out = [], problems = [], voices = [];
+  class FakePocket { constructor(o) { Object.assign(this, o); this.said = []; voices.push(this); } open() { return this; } say(s) { this.said.push(s); } end() { this.ended = true; } abort() { this.aborted = true; } }
+  assert.equal(PROVIDERS.pocket.name, 'Real Jarvis Voice');
+  assert.equal(PROVIDERS.pocket.local, true);
+  assert.equal(PROVIDERS.pocket.rate, 24000);
+  const sp = createSpeaker({ emit: (m) => out.push(m), onProblem: (p) => problems.push(p), FishVoiceImpl: FakeVoice, account: async () => ({ ok: true, credit: 1 }), beatPhrases: [], bundled: () => null,
+    PocketVoiceImpl: FakePocket, pocketStatusImpl: async () => ({ ok: true, engine: 'pocket-tts', voices: [] }) });
+  sp.setProvider('pocket'); await tick();
+  assert.equal(sp.provider, 'pocket'); assert.equal(sp.on, true, 'Real Jarvis Voice needs no key');
+  assert.equal(sp.local.ok, true, 'its status (no voice sample / ready) is checked');
+  const r = sp.start(); r.say('Hello from the cloned voice.'); r.end();
+  assert.deepEqual(voices.at(-1).said, ['Hello from the cloned voice.']); assert.ok(voices.at(-1).ended);
+  voices.at(-1).onAudio(new Uint8Array([1, 0]), 24000);
+  assert.deepEqual(out.at(-1), { kind: 'speech', id: r.id, rate: 24000, pcm: Buffer.from([1, 0]).toString('base64') });
+  voices.at(-1).onEnd();
+  assert.equal(out.at(-1).end, true); assert.equal(out.at(-1).chars, 28);
+  // Switching from one local engine to another takes effect (used to be a no-op once a local voice was on).
+  sp.setProvider('piper');
+  assert.equal(sp.provider, 'piper', 'Pocket → Jarvis Local');
+  sp.setProvider('pocket');
+  assert.equal(sp.provider, 'pocket', 'Jarvis Local → Pocket');
+  console.log('speaker pocket tests: passed');
+}
+
 { // The face follows the voice: a sentence with a new feeling is marked with where it starts (cues and beats counted right).
   const { sp, out } = setup({ ok: true, credit: 4.5 }, ['On it.'], () => new Map([['On it.', { rate: 44100, pcm: 'AAA=' }]]));
   sp.setKey('k'); await tick();
@@ -548,3 +573,4 @@ console.log('bundled beats: passed');
   assert.ok(out.filter((m) => 'feel' in m).every((m) => m.id === r.id && m.kind === 'speech'));
   console.log('speaker feeling tests: passed');
 }
+

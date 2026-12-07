@@ -20,6 +20,7 @@ import { StudioVoice, studioStatus } from './voicestudio.mjs';
 import { cueFeel } from './speech.mjs';
 import { GEMINI_DEFAULT_VOICE, GEMINI_MODEL, GEMINI_MODELS, GEMINI_PITCH, GEMINI_RATE, GeminiVoice, geminiAccount } from './gemini.mjs';
 import { PiperVoice, piperStatus } from './piper.mjs';
+import { PocketVoice, pocketStatus } from './pocket.mjs';
 
 // The services that can speak. models: priciest first, the pick and the ones after it are tried in turn; pick:
 // the one used until the user picks (else the first); freeModel: the one for an account with no credit; rate:
@@ -30,6 +31,7 @@ export const PROVIDERS = {
   gemini: { id: 'gemini', name: 'Gemini', Voice: GeminiVoice, account: geminiAccount, models: GEMINI_MODELS, pick: GEMINI_MODEL, freeModel: null, rate: GEMINI_RATE, play: Math.round(GEMINI_RATE * GEMINI_PITCH), defaultVoice: GEMINI_DEFAULT_VOICE, warmDelay: 15_000 },
   voicestudio: { id: 'voicestudio', name: 'VoiceStudio', local: true, Voice: StudioVoice, rate: 24000, defaultVoice: null },
   piper: { id: 'piper', name: 'Jarvis Local', local: true, Voice: PiperVoice, rate: 22050, defaultVoice: null },
+  pocket: { id: 'pocket', name: 'Real Jarvis Voice', local: true, Voice: PocketVoice, rate: 24000, defaultVoice: null },
 };
 
 // Silence trimmed from both ends (a little kept), so a beat starts the moment it plays.
@@ -85,7 +87,7 @@ export function voiceProblemText(what, name) {
 }
 
 // beatStore: { read(name), write(name, data) }, where beats made here are kept between runs (none: made again each run).
-export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, FishVoiceImpl = FishVoice, account = fishAccount, providers = {}, beatPhrases = BEATS, bundled = bundledBeats(), beatStore = null, LocalVoiceImpl = StudioVoice, localStatus = studioStatus, PiperVoiceImpl = PiperVoice, piperStatusImpl = piperStatus, prewarmMs = PREWARM_MS,
+export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, FishVoiceImpl = FishVoice, account = fishAccount, providers = {}, beatPhrases = BEATS, bundled = bundledBeats(), beatStore = null, LocalVoiceImpl = StudioVoice, localStatus = studioStatus, PiperVoiceImpl = PiperVoice, piperStatusImpl = piperStatus, PocketVoiceImpl = PocketVoice, pocketStatusImpl = pocketStatus, prewarmMs = PREWARM_MS,
   keepWarmMs = KEEP_WARM_MS, keepWarmIdleMs = KEEP_WARM_IDLE_MS, studioQuietMs = STUDIO_QUIET_MS, now = () => Date.now(), setTimer = (f, ms) => setTimeout(f, ms), clearTimer = (h) => clearTimeout(h) }) {
   const all = { ...PROVIDERS, fish: { ...PROVIDERS.fish, Voice: FishVoiceImpl, account }, ...providers };
   let P = all.fish; // the service in use
@@ -164,11 +166,16 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
 
   // VoiceStudio: on while picked (it needs no key); local is its last check ({ ok, reason, message, engine, voices, … }).
   let localOn = false, localVoice = null, local = null, studioMode = 'short';
+  // Which local engine speaks: VoiceStudio by default, or Piper / Pocket TTS when one of those is the pick.
+  const LocalImpl = () => (P.id === 'piper' ? PiperVoiceImpl : P.id === 'pocket' ? PocketVoiceImpl : LocalVoiceImpl);
   let lastReq = -Infinity, lastReply = -Infinity; // VoiceStudio: when its last request went out, and its last real reply
   let warmTimer = null, pinging = null; // the keep-warm schedule (null: off); the throwaway request in flight
   // Is VoiceStudio up, with a usable engine selected? Never throws; the answer is kept for the panel.
   async function checkLocal() {
-    const s = await (P.id === 'piper' ? piperStatusImpl : localStatus)().catch((e) => ({ ok: false, reason: 'error', message: e.message }));
+    const id = P.id; // a quick switch to another local engine must not be overwritten by this one's answer
+    const status = id === 'piper' ? piperStatusImpl : id === 'pocket' ? pocketStatusImpl : localStatus;
+    const s = await status().catch((e) => ({ ok: false, reason: 'error', message: e.message }));
+    if (P.id !== id) return s;
     local = s;
     log('voicestudio_status', { ok: s.ok, reason: s.reason, engine: s.engine });
     return s;
@@ -181,7 +188,7 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     let v = null;
     const done = () => { if (pinging === v) pinging = null; };
     try {
-      v = new LocalVoiceImpl({ voice: localVoice, onAudio() {}, onEnd: done, onError: done });
+      v = new (LocalImpl())({ voice: localVoice, onAudio() {}, onEnd: done, onError: done });
       pinging = v;
       v.open?.(); v.say(STUDIO_PING); v.end();
     } catch { done(); }
@@ -229,7 +236,7 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
       end() { if (!done) v.end(); },
       abort() { if (done) return; done = true; v?.abort(); if (current === me) current = null; },
     };
-      const VoiceImpl = P.id === 'piper' ? PiperVoiceImpl : LocalVoiceImpl;
+      const VoiceImpl = LocalImpl();
       v = new VoiceImpl({
       voice: localVoice,
       onAudio: (pcm, rate) => {
@@ -396,10 +403,12 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
       const p = all[id];
       dropPrewarm(); // a socket opened for the old service is never used for the new one
       if (p?.local) {
-        if (localOn) return;
-        if (key) stopAll();
+        if (localOn && P === p) return; // already this one
+        stopWarm();
+        if (key || localOn) stopAll(); // switching local engines: nothing of the old one keeps playing
         P = p;
         localOn = true; key = null; checking = null; warming = null; beats = new Map();
+        localVoice = null; local = null; // the old engine's voice (a VoiceStudio id, say) doesn't carry over
         checkLocal();
         return;
       }

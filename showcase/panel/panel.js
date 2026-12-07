@@ -759,29 +759,32 @@
   // Local voice providers on this computer: whether they are ready and the install/check action.
   function studioRows() {
     const vs = state.studio ?? { checking: true };
-    const piper = state.tts === 'piper';
-    const label = piper ? 'Jarvis Local' : 'VoiceStudio';
-    const status = vs.checking ? `Checking ${label}…` : vs.ok ? `${piper ? 'Installed' : 'Connected'}${vs.engine ? ` · ${vs.engine}` : ''}` : vs.message || `${label} isn't available.`;
+    const piper = state.tts === 'piper', pocket = state.tts === 'pocket';
+    const label = piper ? 'Jarvis Local' : pocket ? 'Real Jarvis Voice' : 'VoiceStudio';
+    const action = piper ? 'piper_check' : pocket ? 'pocket_check' : 'voicestudio_check';
+    const status = vs.checking ? `Checking ${label}…` : vs.ok ? `${piper ? 'Installed' : pocket ? 'Ready' : 'Connected'}${vs.engine ? ` · ${vs.engine}` : ''}` : vs.message || `${label} isn't available.`;
     const voices = vs.voices ?? [];
     return [
       el('div', { className: 'setting' },
         el('span', {}, label, el('small', { className: vs.ok || vs.checking ? '' : 'bad', textContent: status, role: vs.ok || vs.checking ? null : 'alert' })),
-        el('span', { className: 'row-btns' }, link(piper && !vs.ok ? 'Download' : 'Check again', () => act(piper ? 'piper_check' : 'voicestudio_check'), { k: piper ? 'piper_check' : 'voicestudio_check', aria: `${piper ? 'Download' : 'Check'} ${label}` }))),
-      vs.ok ? el('div', { className: 'reveal', 'data-anim': 'studio-voice' },
-        el('p', { className: 'sub', textContent: piper ? 'English (GB) High · 61 MB download' : `Voice for ${state.name}` }),
-        el('span', { className: 'px field select' },
-            el('select', { 'aria-label': piper ? 'Jarvis local voice' : 'VoiceStudio voice', 'data-k': 'studiovoice', on: { change: (e) => act(`studiovoice:${e.target.value}`) } },
-            el('option', { value: 'default', textContent: 'Engine default', selected: !vs.voice || !voices.some((x) => x.id === vs.voice) }),
-            voices.map((x) => el('option', { value: x.id, textContent: x.name, selected: x.id === vs.voice })))),
-        !piper && !voices.length ? el('p', { className: 'why', textContent: 'Save a voice in VoiceStudio (clone or design one) to pick it here.' }) : null,
-      ) : null,
+        el('span', { className: 'row-btns' }, link(piper && !vs.ok ? 'Download' : 'Check again', () => act(action), { k: action, aria: `${piper && !vs.ok ? 'Download' : 'Check'} ${label}` }))),
+      pocket
+        ? el('p', { className: 'why', textContent: 'A voice cloned from a sample you provide, spoken entirely on this computer.' })
+        : vs.ok ? el('div', { className: 'reveal', 'data-anim': 'studio-voice' },
+          el('p', { className: 'sub', textContent: piper ? 'English (GB) High · 61 MB download' : `Voice for ${state.name}` }),
+          el('span', { className: 'px field select' },
+              el('select', { 'aria-label': piper ? 'Jarvis local voice' : 'VoiceStudio voice', 'data-k': 'studiovoice', on: { change: (e) => act(`studiovoice:${e.target.value}`) } },
+              el('option', { value: 'default', textContent: 'Engine default', selected: !vs.voice || !voices.some((x) => x.id === vs.voice) }),
+              voices.map((x) => el('option', { value: x.id, textContent: x.name, selected: x.id === vs.voice })))),
+          !piper && !voices.length ? el('p', { className: 'why', textContent: 'Save a voice in VoiceStudio (clone or design one) to pick it here.' }) : null,
+        ) : null,
     ];
   }
-  const TTS_NAMES = { fish: 'Fish Audio', gemini: 'Gemini', voicestudio: 'VoiceStudio', piper: 'Jarvis Local' };
+  const TTS_NAMES = { fish: 'Fish Audio', gemini: 'Gemini', voicestudio: 'VoiceStudio', piper: 'Jarvis Local', pocket: 'Real Jarvis Voice' };
   function speakingPage() {
     // The service that speaks, each with its own key: Fish Audio's voice is the look's and it has models to pick
     // from; Gemini has a list of voices and two models; VoiceStudio runs on this computer and needs no key.
-    const tts = TTS_NAMES[state.tts] ? state.tts : 'fish', T = TTS_NAMES[tts], local = tts === 'voicestudio' || tts === 'piper', hasKey = local || !!state[`${tts}Key`];
+    const tts = TTS_NAMES[state.tts] ? state.tts : 'fish', T = TTS_NAMES[tts], local = tts === 'voicestudio' || tts === 'piper' || tts === 'pocket', hasKey = local || !!state[`${tts}Key`];
     // Gemini can speak with the key the AI already has (the Model page), until the voice gets one of its own.
     const shared = tts === 'gemini' && hasKey && !!state.geminiShared;
     return [
@@ -795,11 +798,11 @@
         }, 'replies', { text: 'I answer in writing only.', voice: `I say my answers out loud too, in the voice below${hasKey ? '' : `. Needs a ${T} key`}.` }),
         el('p', { className: 'sub', textContent: 'Voice provider' }),
         picks('Voice provider', Object.entries(TTS_NAMES), tts, (x) => {
-          if (x !== 'voicestudio' && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); } // its key field opens with it
+          if (!['voicestudio', 'piper', 'pocket'].includes(x) && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); } // its key field opens with it
           act(`tts:${x}`);
-        }, 'tts', { fish: 'A voice for each look, acted out with feeling. Billed to your Fish Audio account.', gemini: "Google's voices: pick one of 30. Billed to your Google AI Studio account.", voicestudio: 'The free VoiceStudio app on this computer, in the engine and voices you set up there. Nothing leaves your computer.', piper: 'A free Jarvis voice that runs entirely on this computer. Download it once; no API key is needed.' }),
+        }, 'tts', { fish: 'A voice for each look, acted out with feeling. Billed to your Fish Audio account.', gemini: "Google's voices: pick one of 30. Billed to your Google AI Studio account.", voicestudio: 'The free VoiceStudio app on this computer, in the engine and voices you set up there. Nothing leaves your computer.', piper: 'A free Jarvis voice that runs entirely on this computer. Download it once; no API key is needed.', pocket: 'Your own voice, cloned from a sample and spoken entirely on this computer. No API key and nothing leaves the machine.' }),
         local ? el('div', { className: 'reveal', 'data-anim': 'studio' }, studioRows()) : null,
-        local ? el('div', { className: 'reveal', 'data-anim': 'studio-speak' },
+        tts === 'voicestudio' ? el('div', { className: 'reveal', 'data-anim': 'studio-speak' },
           el('p', { className: 'sub', textContent: 'How much it speaks' }),
           picks('How much it speaks', [['short', 'Short'], ['medium', 'Medium'], ['full', 'Everything']], state.voice?.studioSpeak ?? 'short', (x) => act(`studiospeak_${x}`), 'studiospeak'),
           el('p', { className: 'why wrap', textContent: 'VoiceStudio is slow. The full answer always shows as text.' })) : null,
