@@ -767,7 +767,9 @@
     return [
       el('div', { className: 'setting' },
         el('span', {}, label, el('small', { className: vs.ok || vs.checking ? '' : 'bad', textContent: status, role: vs.ok || vs.checking ? null : 'alert' })),
-        el('span', { className: 'row-btns' }, link(piper && !vs.ok ? 'Download' : 'Check again', () => act(action), { k: action, aria: `${piper && !vs.ok ? 'Download' : 'Check'} ${label}` }))),
+        el('span', { className: 'row-btns' },
+          pocket ? link('Hear it', () => act('pocket_hear'), { k: 'pocket_hear', aria: 'Hear Real Jarvis Voice' }) : null,
+          link(piper && !vs.ok ? 'Download' : 'Check again', () => act(action), { k: action, aria: `${piper && !vs.ok ? 'Download' : 'Check'} ${label}` }))),
       pocket
         ? el('p', { className: 'why', textContent: 'A voice cloned from a sample you provide, spoken entirely on this computer.' })
         : vs.ok ? el('div', { className: 'reveal', 'data-anim': 'studio-voice' },

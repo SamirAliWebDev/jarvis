@@ -5,6 +5,7 @@
 // accepted the terms at huggingface.co/kyutai/pocket-tts, logged in with `hf auth login`, and the voice sample turned
 // into a .safetensors with `pocket-tts export-voice`. See Voice and Text → Real Jarvis Voice.
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -54,6 +55,8 @@ function startWorker(voicePath) {
     return w;
   }
   w.child = child;
+  // Above normal: Windows throttles background work hard, and a throttled sentence is heard as "nothing at all".
+  try { os.setPriority(child.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch {}
   let tail = '';
   child.stderr.on('data', (d) => { tail = (tail + d).slice(-2000); }); // kept only to explain a crash
   w.ready = new Promise((resolve, reject) => {
@@ -74,6 +77,7 @@ function startWorker(voicePath) {
     });
     child.on('exit', () => {
       w.dead = true;
+      warming = null; // the next reply (or the next pick) loads a fresh model
       if (workers.get(voicePath) === w) workers.delete(voicePath);
       const why = Object.assign(new Error(`Pocket TTS stopped${tail ? `: ${tail.split('\n').filter(Boolean).pop()?.slice(0, 160)}` : ''}`), { reason: 'error' });
       for (const call of w.calls.values()) call.reject(why);
@@ -91,6 +95,22 @@ function getWorker(voicePath) {
   const w = startWorker(voicePath);
   workers.set(voicePath, w);
   return w;
+}
+
+// Load the model and the cloned voice before the first reply needs them: the load is ~15 s (a cold read from disk
+// can be minutes), and doing it at reply time is heard as silence. Called when Real Jarvis Voice is picked and before
+// a reply; it only ever does the work once, and a worker that died is warmed again on the next call.
+let warming = null;
+export function warmPocket(dir = pocketDir()) {
+  if (warming) return warming;
+  warming = (async () => {
+    if (!(await pocketReady(dir))) throw Object.assign(new Error('no voice sample'), { reason: 'missing' });
+    const w = getWorker(pocketVoicePath(dir));
+    await w.ready;
+    return w;
+  })();
+  warming.catch(() => { warming = null; });
+  return warming;
 }
 
 function synth(w, text) {

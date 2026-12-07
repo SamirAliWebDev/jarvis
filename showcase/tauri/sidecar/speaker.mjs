@@ -20,7 +20,7 @@ import { StudioVoice, studioStatus } from './voicestudio.mjs';
 import { cueFeel } from './speech.mjs';
 import { GEMINI_DEFAULT_VOICE, GEMINI_MODEL, GEMINI_MODELS, GEMINI_PITCH, GEMINI_RATE, GeminiVoice, geminiAccount } from './gemini.mjs';
 import { PiperVoice, piperStatus } from './piper.mjs';
-import { PocketVoice, pocketStatus } from './pocket.mjs';
+import { PocketVoice, pocketStatus, warmPocket } from './pocket.mjs';
 
 // The services that can speak. models: priciest first, the pick and the ones after it are tried in turn; pick:
 // the one used until the user picks (else the first); freeModel: the one for an account with no credit; rate:
@@ -87,7 +87,7 @@ export function voiceProblemText(what, name) {
 }
 
 // beatStore: { read(name), write(name, data) }, where beats made here are kept between runs (none: made again each run).
-export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, FishVoiceImpl = FishVoice, account = fishAccount, providers = {}, beatPhrases = BEATS, bundled = bundledBeats(), beatStore = null, LocalVoiceImpl = StudioVoice, localStatus = studioStatus, PiperVoiceImpl = PiperVoice, piperStatusImpl = piperStatus, PocketVoiceImpl = PocketVoice, pocketStatusImpl = pocketStatus, prewarmMs = PREWARM_MS,
+export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, FishVoiceImpl = FishVoice, account = fishAccount, providers = {}, beatPhrases = BEATS, bundled = bundledBeats(), beatStore = null, LocalVoiceImpl = StudioVoice, localStatus = studioStatus, PiperVoiceImpl = PiperVoice, piperStatusImpl = piperStatus, PocketVoiceImpl = PocketVoice, pocketStatusImpl = pocketStatus, pocketWarmImpl = warmPocket, prewarmMs = PREWARM_MS,
   keepWarmMs = KEEP_WARM_MS, keepWarmIdleMs = KEEP_WARM_IDLE_MS, studioQuietMs = STUDIO_QUIET_MS, now = () => Date.now(), setTimer = (f, ms) => setTimeout(f, ms), clearTimer = (h) => clearTimeout(h) }) {
   const all = { ...PROVIDERS, fish: { ...PROVIDERS.fish, Voice: FishVoiceImpl, account }, ...providers };
   let P = all.fish; // the service in use
@@ -194,10 +194,17 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     } catch { done(); }
     return true;
   }
+  // Pocket TTS loads its model once and keeps it for the life of the app, so its first reply is the only slow one:
+  // start that load as soon as it's picked (and again before a reply, in case that failed), never mid-sentence.
+  function warmLocal() {
+    if (P.id !== 'pocket') return;
+    try { pocketWarmImpl()?.catch?.(() => {}); } catch {}
+  }
   // Keep-warm: a real reply starts the schedule (never before the first one); each tick pings while there's no reply in
-  // flight, and the schedule ends once 30 minutes have passed since the last real reply.
+  // flight, and the schedule ends once 30 minutes have passed since the last real reply. Pocket TTS never reaps its
+  // engine, so it has nothing to keep warm (and a throwaway sentence would queue ahead of the reply).
   function keepWarm() {
-    if (!localOn) return;
+    if (!localOn || P.id === 'pocket') return;
     lastReply = now();
     if (warmTimer === null) armWarm();
   }
@@ -264,7 +271,8 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
   // closed after prewarmMs.
   function prewarm() {
     // VoiceStudio: its engine is woken with a throwaway word when the last request is old enough (and no reply runs).
-    if (localOn) { if (!current && now() - lastReq > studioQuietMs) ping(); return; }
+    // Pocket TTS: just make sure its model is loading (or loaded); a throwaway sentence would only delay the reply.
+    if (localOn) { if (P.id === 'pocket') { warmLocal(); return; } if (!current && now() - lastReq > studioQuietMs) ping(); return; }
     if (!key || P.id !== 'fish') return;
     const w = prewarmed;
     if (w && w.key === key && w.voice === voice && w.model === model && w.p === P && w.v.state !== 'done') return;
@@ -410,6 +418,7 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
         localOn = true; key = null; checking = null; warming = null; beats = new Map();
         localVoice = null; local = null; // the old engine's voice (a VoiceStudio id, say) doesn't carry over
         checkLocal();
+        warmLocal(); // Pocket TTS: load its model now, so the first reply doesn't wait for it
         return;
       }
       if (!p || (p === P && !localOn)) return;

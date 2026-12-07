@@ -538,15 +538,16 @@ console.log('bundled beats: passed');
 }
 
 { // Real Jarvis Voice (Pocket TTS, local): no key, its own status, 24 kHz, no beats, and it speaks what it's given.
-  const out = [], problems = [], voices = [];
+  const out = [], problems = [], voices = [], warmed = [];
   class FakePocket { constructor(o) { Object.assign(this, o); this.said = []; voices.push(this); } open() { return this; } say(s) { this.said.push(s); } end() { this.ended = true; } abort() { this.aborted = true; } }
   assert.equal(PROVIDERS.pocket.name, 'Real Jarvis Voice');
   assert.equal(PROVIDERS.pocket.local, true);
   assert.equal(PROVIDERS.pocket.rate, 24000);
   const sp = createSpeaker({ emit: (m) => out.push(m), onProblem: (p) => problems.push(p), FishVoiceImpl: FakeVoice, account: async () => ({ ok: true, credit: 1 }), beatPhrases: [], bundled: () => null,
-    PocketVoiceImpl: FakePocket, pocketStatusImpl: async () => ({ ok: true, engine: 'pocket-tts', voices: [] }) });
+    PocketVoiceImpl: FakePocket, pocketStatusImpl: async () => ({ ok: true, engine: 'pocket-tts', voices: [] }), pocketWarmImpl: async () => { warmed.push('warm'); } });
   sp.setProvider('pocket'); await tick();
   assert.equal(sp.provider, 'pocket'); assert.equal(sp.on, true, 'Real Jarvis Voice needs no key');
+  assert.deepEqual(warmed, ['warm'], 'picking it loads the model then, not at the first reply');
   assert.equal(sp.local.ok, true, 'its status (no voice sample / ready) is checked');
   const r = sp.start(); r.say('Hello from the cloned voice.'); r.end();
   assert.deepEqual(voices.at(-1).said, ['Hello from the cloned voice.']); assert.ok(voices.at(-1).ended);

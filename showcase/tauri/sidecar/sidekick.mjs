@@ -2625,6 +2625,14 @@ async function onMenu(id, via) {
   else if (id.startsWith('geminivoice:')) setGeminiVoice(id.slice(12));
   else if (id.startsWith('studiovoice:')) setStudioVoice(id.slice(12));
   else if (id === 'voicestudio_check' || id === 'piper_check' || id === 'pocket_check') { if (id === 'voicestudio_check') await speech.checkLocal(); else await localReady(); menu(); if (onboarding) obState(); }
+  // Real Jarvis Voice's test: one line out loud, whatever the reply setting (the first one waits for the model).
+  else if (id === 'pocket_hear') {
+    if (tts().id !== 'pocket') return;
+    speech.stop();
+    const v = speech.start();
+    if (v) { v.say('This is how I sound.'); v.end(); }
+    else say('Turn on Voice and text to hear me.', 'concerned');
+  }
   else if (id.startsWith('geminimodel:') && GEMINI_CHOICES.some((c) => c.id === id.slice(12))) {
     config.geminiModel = id.slice(12); saveConfig(); if (tts().id === 'gemini') speech.setModel(config.geminiModel); menu();
   }
