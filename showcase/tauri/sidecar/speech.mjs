@@ -6,6 +6,11 @@
 const SENTENCE_END = /[.!?…]+["'”’)\]]*(?=\s)/g;
 const SCREEN_ONLY = /^\s*(?:[-*•+]\s|\d{1,2}[.)]\s|>|#{1,6}\s|\||sources?\s*:)/i;
 const LONG = 220; // speak a run-on sentence in pieces rather than wait for its end
+// A clause break the voice can start on while the rest of the sentence is still arriving.
+// A comma/semicolon/colon only counts when followed by whitespace (so "1,000" and "http://" stay whole),
+// and a spaced dash is a pause the voice can speak through.
+const CLAUSE = /[,;:](?=\s)|\s[—–-]\s/g;
+const STREAM_MIN = 14; // a chunk this long is worth speaking on its own
 
 // Fish Audio S2 voice cues: [chuckling], [warm], [break]… shape how a line is said (tested on the JARVIS voice:
 // they're performed, not read out). Only these are kept for the voice; on screen they're never shown.
@@ -170,7 +175,7 @@ function earlyCut(line, nl, all) {
  * characters reach cap, nothing more is emitted (the caller still shows the whole reply as text).
  */
 export class SpeechText {
-  constructor(emit, { early = false, cap = 0 } = {}) {
+  constructor(emit, { early = false, cap = 0, stream = false } = {}) {
     this.emit = emit; // (sentence) => void, each one cleaned and non-empty
     this.buf = '';
     this.atLineStart = true;
@@ -178,6 +183,7 @@ export class SpeechText {
     this.skip = false; // inside a screen-only line
     this.tone = null; // a cue for the next sentence, from the body's emote, when it has none of its own
     this.early = !!early;
+    this.stream = !!stream; // speak short clauses as they stream in, instead of waiting for full sentences
     this.cap = Math.max(0, Number(cap) || 0);
     this.chunks = 0; // chunks emitted so far
     this.spoken = 0; // characters emitted so far
@@ -233,6 +239,16 @@ export class SpeechText {
         SENTENCE_END.lastIndex = 0;
         let m;
         while ((m = SENTENCE_END.exec(line))) { if (m.index + m[0].length < line.length || nl >= 0) { cut = m.index + m[0].length; break; } }
+        // Stream mode: speak a clause as soon as it arrives, so the voice starts before the sentence ends.
+        if (cut < 0 && this.stream) {
+          CLAUSE.lastIndex = 0;
+          let cm;
+          while ((cm = CLAUSE.exec(line))) {
+            const end = cm.index + cm[0].length;
+            const min = this.chunks ? STREAM_MIN : 6; // first chunk of the turn can be short
+            if (end >= min && (end < line.length || nl >= 0)) { cut = end; break; }
+          }
+        }
         if (cut < 0 && nl >= 0) cut = nl;
         if (cut < 0 && line.length > LONG) { const sp = line.lastIndexOf(', ', LONG); cut = sp > 40 ? sp + 1 : line.lastIndexOf(' ', LONG); }
         if (cut <= 0) {

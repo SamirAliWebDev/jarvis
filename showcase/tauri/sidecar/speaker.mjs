@@ -428,8 +428,13 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
       voice = p.defaultVoice; pref = p.pick ?? p.models[0]; model = pref;
     },
     get provider() { return P.id; },
-    // How the reply is cut for the SpeechText: VoiceStudio's first chunk is short and its spoken part is capped; others as before.
-    localOpts() { return localOn ? { early: true, cap: STUDIO_CAPS[studioMode] ?? 0 } : { early: false, cap: 0 }; },
+    // How the reply is cut for the SpeechText: VoiceStudio's first chunk is short and its spoken part is capped;
+    // Pocket (Real Jarvis Voice) and Piper are local and fast, so speak clauses as they stream in; others as before.
+    localOpts() {
+      if (P.id === 'voicestudio') return { early: true, cap: STUDIO_CAPS[studioMode] ?? 0 };
+      if (P.id === 'pocket' || P.id === 'piper') return { early: false, cap: 0, stream: true };
+      return { early: false, cap: 0 };
+    },
     // How much VoiceStudio speaks of a reply: 'short', 'medium' or 'full' (anything else is ignored).
     setStudioSpeak(m) { if (Object.hasOwn(STUDIO_CAPS, m)) studioMode = m; },
     get studioSpeak() { return studioMode; },

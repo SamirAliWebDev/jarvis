@@ -123,37 +123,113 @@ function synth(w, text) {
 }
 
 // say() / end() / abort(), the same shape as PiperVoice and StudioVoice so the speaker can use any of them.
+// Chunks are synthesized as soon as they're said (synthesis of the next chunk overlaps playback of the current
+// one), and completed audio is played in the order it was said. That's what makes a streamed reply start talking
+// almost at once instead of waiting for a whole sentence's audio.
 export class PocketVoice {
   constructor({ onAudio, onEnd, onError, voice = null, dir = pocketDir() }) {
     Object.assign(this, { onAudio, onEnd, onError });
     // `voice` is the look's saved local voice, which may be a VoiceStudio profile id: only a path can be a Pocket
     // voice, so anything else speaks with this computer's own cloned sample.
     this.voice = typeof voice === 'string' && /[\\/]/.test(voice) ? voice : pocketVoicePath(dir);
+    // { id, text } chunks waiting to be synthesized, in the order they were said.
     this.queue = [];
+    // id -> { pcm, rate } | { error }  synthesized chunks waiting to be played, in id order.
+    this.ready = new Map();
+    // ids of chunks currently being synthesized by the worker.
+    this.inFlight = new Set();
     this.closed = false;
     this.running = false;
+    this.ending = false;
+    this.nextId = 0;   // id to give the next chunk
+    this.nextPlay = 0; // id of the next chunk to play
+    this._drain = null; // resolved once every said chunk has been synthesized
+    this.drained = null;
+    this.worker = null; // the warm worker, once run() has loaded it
   }
   open() { this.run(); return this; }
-  say(text) { if (!this.closed && String(text ?? '').trim()) { this.queue.push(String(text)); this.run(); } }
+  say(text) {
+    if (this.closed) return;
+    const t = String(text ?? '').replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!t) return;
+    this.queue.push({ id: this.nextId++, text: t });
+    this.run();
+    // Pick up newly queued chunks at once so a streamed reply never waits for the previous chunk to finish.
+    if (this.worker) this.launch(this.worker);
+  }
   end() { this.ending = true; this.run(); }
-  abort() { this.closed = true; this.queue.length = 0; }
+  abort() { this.closed = true; this.queue.length = 0; this.ready.clear(); this.inFlight.clear(); }
   async run() {
     if (this.running || this.closed) return;
     this.running = true;
     try {
       const w = getWorker(this.voice);
+      this.worker = w;
       await w.ready;
-      while (!this.closed && this.queue.length) {
-        const text = this.queue.shift().replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
-        if (!text) continue;
-        const { pcm, rate } = await synth(w, text);
-        if (!this.closed && pcm?.length) this.onAudio?.(pcm, rate);
-      }
+      this.drained = new Promise((r) => { this._drain = r; });
+      // Synthesis fires every chunk as soon as it's said; playback drains completed chunks in order.
+      await Promise.all([this.synthPump(w), this.playPump()]);
       if (!this.closed && this.ending) this.onEnd?.();
     } catch (e) {
       if (!this.closed) this.onError?.(Object.assign(e, { reason: e.reason ?? 'error', heard: false }));
     } finally {
       this.running = false;
+      const d = this._drain; this._drain = null; this.drained = null;
+      if (d) d();
+    }
+  }
+  // Start synthesizing every chunk currently queued (run() and say() both call this).
+  launch(w) {
+    while (this.queue.length) {
+      const { id, text } = this.queue.shift();
+      this.inFlight.add(id);
+      synth(w, text).then(
+        (res) => { this.inFlight.delete(id); this.ready.set(id, res); this.maybeDrain(); },
+        (e) => { this.inFlight.delete(id); this.ready.set(id, { error: e }); this.maybeDrain(); }
+      );
+    }
+  }
+  maybeDrain() {
+    if (this.ending && this.queue.length === 0 && this.inFlight.size === 0 && this._drain) {
+      const d = this._drain; this._drain = null; d();
+    }
+  }
+  // Keep launching chunks until the reply is ended and everything said has been handed to the worker.
+  async synthPump(w) {
+    this.launch(w);
+    for (;;) {
+      if (this.closed) return;
+      if (this.ending && this.queue.length === 0 && this.inFlight.size === 0) {
+        if (this._drain) { const d = this._drain; this._drain = null; d(); }
+        return;
+      }
+      if (this.inFlight.size === 0) { await new Promise((r) => setTimeout(r, 2)); this.launch(w); continue; }
+      // Wait until at least one in-flight chunk settles so we don't hot-loop.
+      await new Promise((r) => {
+        const t = setInterval(() => { if (this.inFlight.size === 0) { clearInterval(t); r(); } }, 2);
+      });
+      this.launch(w);
+    }
+  }
+  // Play completed audio in the order it was said, as soon as each chunk is ready.
+  async playPump() {
+    for (;;) {
+      if (this.closed) return;
+      const entry = this.ready.get(this.nextPlay);
+      if (entry) {
+        this.ready.delete(this.nextPlay);
+        if (entry.error) this.onError?.(Object.assign(entry.error, { reason: 'error', heard: false }));
+        else if (entry.pcm?.length) this.onAudio?.(entry.pcm, entry.rate);
+        this.nextPlay++;
+        continue;
+      }
+      // Nothing ready for the next chunk yet. Once all synthesis is done and there's still nothing, we're finished.
+      if (this.drained) {
+        await this.drained;
+        if (!this.ready.has(this.nextPlay)) return;
+        continue;
+      }
+      await new Promise((r) => setTimeout(r, 2));
     }
   }
 }

@@ -201,6 +201,36 @@ assert.deepEqual(early(['Hi there. Let me check the weather in Paris for you now
 }
 console.log('speech early and cap tests: passed');
 
+// Stream mode (Pocket / Piper): clauses go out as they arrive, so the voice can start before the sentence ends.
+const streamed = (chunks) => {
+  const out = [];
+  const s = new SpeechText((t) => out.push(t), { stream: true });
+  chunks.forEach((c) => s.push(c));
+  s.flush();
+  return out;
+};
+// A long sentence with no full stop: the first clause speaks at once, the rest at the end.
+assert.deepEqual(streamed(['Sure, I can check the weather in Paris for you today, one moment']),
+  ['Sure, I can check the weather in Paris for you today,', 'one moment'], 'first clause speaks at once');
+// A full sentence still speaks whole (a sentence end wins over a clause break).
+assert.deepEqual(streamed(['Yes.']), ['Yes.'], 'short sentence whole');
+assert.deepEqual(streamed(['Hello, how are you today?']), ['Hello,', 'how are you today?'], 'first clause then the rest');
+// Streaming chunk by chunk: the first clause is said as soon as it arrives.
+{
+  const out = [];
+  const s = new SpeechText((t) => out.push(t), { stream: true });
+  s.push('Hello, how are');
+  assert.deepEqual(out, ['Hello,'], 'first clause out as soon as it is complete');
+  s.push(' you today?');
+  assert.deepEqual(out, ['Hello,'], 'nothing more until the sentence ends');
+  s.flush();
+  assert.deepEqual(out, ['Hello,', 'how are you today?'], 'rest of the sentence at flush');
+}
+// Stream mode is off by default: no clause cutting.
+assert.deepEqual(said(['Sure, I can check the weather in Paris for you today, one moment']),
+  ['Sure, I can check the weather in Paris for you today, one moment'], 'default: whole sentence');
+console.log('speech stream tests: passed');
+
 { // The face follows the voice: every mood, tone and sound has a feeling (but the plain ones), and the feelings read.
   const { cueFeel, FEELS } = await import('../speech.mjs');
   const plain = new Set(['narrator', 'emphasis', 'clear throat']);
