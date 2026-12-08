@@ -21,6 +21,7 @@ import { cueFeel } from './speech.mjs';
 import { GEMINI_DEFAULT_VOICE, GEMINI_MODEL, GEMINI_MODELS, GEMINI_PITCH, GEMINI_RATE, GeminiVoice, geminiAccount } from './gemini.mjs';
 import { PiperVoice, piperStatus } from './piper.mjs';
 import { PocketVoice, pocketStatus, warmPocket } from './pocket.mjs';
+import { SpeechText } from './speech.mjs';
 
 // The services that can speak. models: priciest first, the pick and the ones after it are tried in turn; pick:
 // the one used until the user picks (else the first); freeModel: the one for an account with no credit; rate:
@@ -381,6 +382,12 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     };
     log('speech_start', { id, model });
     connect(model);
+    // When using Pocket TTS with streaming, integrate SpeechText to break reply into clauses.
+    if (P.id === 'pocket') {
+      const st = new SpeechText((clause) => { if (v.closed) return; v.say(clause); }, { early: false, cap: 0, stream: true });
+      const origSay = me.say;
+      me.say = function(s) { if (v.closed) return; st.push(s); st.flush(); };
+    }
     current = me;
     return me;
   }
